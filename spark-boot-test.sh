@@ -21,11 +21,12 @@ sample() {
 }
 
 sleep 60
+echo "Kernel $(uname -r)   page size $(getconf PAGESIZE) bytes"
 echo "Mode $1   uptime $(</proc/uptime)"
 sample "Starting state"
 if [[ $1 == baseline ]]; then
     cat /proc/cmdline /proc/fb
-    grep -E "^(MemTotal|MemFree|MemAvailable|Buffers|Cached|SReclaimable):" /proc/meminfo
+    grep -E "^(MemTotal|MemFree|MemAvailable|Buffers|Cached|KReclaimable|SReclaimable|PageTables):" /proc/meminfo
     lsmod | grep -E "^(snd|soundcore|nvidia|drm|cec|video|ttm|rc_core|arm_.*pmu|vsock|mt7|btusb|bluetooth|mlx5)" || true
     ps -eo pid,ppid,pss,comm --sort=-pss | head -25
     exit 0

@@ -143,13 +143,13 @@ Disable the unit with `sudo systemctl disable "$(uname -n)-headless.service"` an
 
 ## Measure OS memory without a logged-in client
 
-The three probes below launch transient services. Run as a regular user with sudo. The generated scripts check the configured hostname and use it in their unit names.
+The three probes below launch transient services. Run as a regular user with sudo. The generated scripts check the configured hostname and use it in their unit names. Each logs the running kernel release and base page size in bytes. You can use the same rendered files after switching between the 4 KiB and 64 KiB kernels.
 
 | Probe | What it changes | Wait before reconnecting |
 | --- | --- | --- |
 | [spark-boot-test.sh](spark-boot-test.sh) | Default `baseline` only samples. `trim` also removes three optional module groups until reloaded or rebooted. | 90 seconds for baseline, 3 minutes for trim |
 | [spark-retest.sh](spark-retest.sh) | Requires those groups absent. Temporarily reloads and removes them to measure drift. | 4 minutes |
-| [spark-reserves.sh](spark-reserves.sh) | Tests two VM sysctls on an idle 64 KiB system with the expected defaults, restoring each in turn. | 3 minutes |
+| [spark-reserves.sh](spark-reserves.sh) | Tests two VM sysctls on an idle 4 KiB or 64 KiB system with the expected defaults, restoring each in turn. | 3 minutes |
 
 Run a single probe at a time. For example, run `bash spark-boot-test.sh baseline`, close **all** SSH and SFTP sessions within 60 seconds, and reconnect after the wait. Read the same boot's log with
 
@@ -159,8 +159,12 @@ sudo journalctl -b -u "$(uname -n)-boot-test.service" -o cat --no-pager
 
 Use the corresponding `-retest` or `-reserves` unit for the other probes. Repeated runs in one boot append to the same journal. Check `Mode` and uptime. Redact the kernel command line and host details before publishing logs.
 
-Compare the five-sample medians at similar uptime, link state and service state. Keep the engine stopped for OS measurements. Run the allocator experiment only on an idle node. It writes no persistent sysctl file. Verify `sysctl vm.watermark_scale_factor vm.lowmem_reserve_ratio` afterward, especially if interrupted. Changing reserves changes MemAvailable accounting and reclaim behavior. Measure usable inference capacity separately.
+For a kernel comparison, run `baseline` on each boot with the engine stopped. Keep uptime, link settings, services and transparent huge page policy comparable. Compare both MemTotal and MemAvailable. Measure usable inference capacity separately.
+
+The optional reserve experiment reads `getconf PAGESIZE` at runtime. It converts `/proc/zoneinfo` counts using 256 pages per MiB on 4 KiB kernels and 16 on 64 KiB kernels. The `free -k` columns already use KiB. Other page sizes, a watermark scale factor other than 10 or an initial DMA reserve ratio other than 256 stop the test before any writes.
+
+Run the reserve experiment only on an idle node. It writes no persistent sysctl file. Verify `sysctl vm.watermark_scale_factor vm.lowmem_reserve_ratio` afterward, especially if interrupted. Changing reserves changes MemAvailable accounting and reclaim behavior.
 
 ## Offline checks
 
-From the repository root, run `python3 -m unittest discover -s tests` to exercise the network installer against a temporary directory and check local rendering and RDMA command construction without changing the machine. On a Linux host, run `bash -n` on each shell script and `systemd-analyze verify` on the rendered service before installation.
+From the repository root, run `python3 -m unittest discover -s tests` to check rendering, network installation and RDMA command construction without changing the machine. On Linux the tests also run the reserve probe against temporary files with simulated page sizes. Run `bash -n` on each shell script and `systemd-analyze verify` on the rendered service before installation.

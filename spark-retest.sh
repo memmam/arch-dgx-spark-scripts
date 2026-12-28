@@ -42,6 +42,7 @@ sample() {
 }
 
 sleep 60
+echo "Kernel $(uname -r)   page size $(getconf PAGESIZE) bytes"
 sample "Baseline" ""
 trap cleanup EXIT
 modprobe -a $misc
