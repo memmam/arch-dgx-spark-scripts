@@ -139,7 +139,20 @@ Disable the unit with `sudo systemctl disable "$(uname -n)-headless.service"` an
 - On the test pair, `nvidia-persistenced` reopened `/dev/nvidia-modeset` after the service finished. On the head, running `sudo systemctl mask nvidia-persistenced.service` and rebooting left only `nvidia` and `nvidia_uvm` from the NVIDIA stack. Verify your inference workload and the state of `attic.service` if trying this. Use `sudo systemctl unmask nvidia-persistenced.service` and reboot to reverse that mask.
 - The optional [spark-attic](https://github.com/bertholomus/spark-attic) lender makes part of the firmware display reservation available to cooperating engines. On one boot it offered 512 MiB in one block. Check `/run/spark-attic/status.json` before and during a workload. This capacity is separate from the RAM Linux reports.
 - We also tested `sudo systemctl mask serial-getty@ttyS0.service` on the head. This removes the serial login prompt after reboot. Keep it available if you use it for recovery. `sudo systemctl unmask serial-getty@ttyS0.service` followed by a reboot reverses the change.
-- The trial kernel command line included `transparent_hugepage=never`. On one node it also included `modprobe.blacklist=mt7925e,btusb` and `module_blacklist=mt7925e,btusb,cfg80211,bluetooth`. Boot arguments and BIOS settings are outside these scripts. Keep your recovery console and management path available.
+- The trial kernel command line included `transparent_hugepage=never`. On one node it also included `modprobe.blacklist=mt7925e,btusb` and `module_blacklist=mt7925e,btusb,cfg80211,bluetooth`. Neither the headless unit nor the memory probes change boot arguments.
+
+## Compare the installed 4 KiB and 64 KiB kernels
+
+The [Spark ISO's Limine generator](https://github.com/memmam/arch-dgx-spark-iso/blob/6fa68d2c4c9efb787d21ebf38f1e8f43cca4e2fd/airootfs/root/limine-hooks/limine-mkconfig) sets `transparent_hugepage=never` on the 64 KiB kernel. To run the regular 4 KiB entry with the same settings, use [spark-limine.py](spark-limine.py) **from the repository root on each host**. This optional tool reads the installed menu, so it needs no hostname configuration. Keep a recovery console and a wired management path available.
+
+```bash
+sudo python3 spark-limine.py          # preview the diff only
+sudo python3 spark-limine.py --apply  # after reviewing the diff
+```
+
+The tool matches the regular 64 KiB entry's THP policy and any of the two wireless blacklists above on that machine. Those blacklists disable the listed drivers on both regular entries. The tool checks Bash syntax, backs up both files under `/var/backups/spark-limine-*`, updates `/usr/local/bin/limine-mkconfig` for future kernel updates and changes only the regular 4 KiB entry in `/boot/limine.conf`. It preserves the default selection, fallbacks and other kernels. A custom generator or conflicting options can cause the check to stop without writing.
+
+No reboot is automatic. Select **linux-dgx-spark** once in Limine and check `getconf PAGESIZE` (4096), `cat /proc/cmdline` and `cat /sys/kernel/mm/transparent_hugepage/enabled`. Use the same checks for **linux-dgx-spark-64k** (65536). To undo the change before any intervening kernel update, restore both files from the backup directory printed at installation. After a kernel update, compare the backups with the current files before restoring so the menu still points to installed kernels.
 
 ## Measure OS memory without a logged-in client
 
