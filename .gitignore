@@ -8,5 +8,5 @@ __pycache__/
 *.pending
 launch.json
 trial/
-tensorfold-native/
+*-native/
 results/

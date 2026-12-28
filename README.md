@@ -1,6 +1,6 @@
 # Arch Linux tools for two DGX Sparks
 
-A small collection of the scripts used to run two NVIDIA GB10 machines as a headless inference pair. Each tool can be run separately. The host settings are independent of the model. Only [spark-native.py](spark-native.py) is tied to a specific engine and recipe.
+A small collection of the scripts used to run two NVIDIA GB10 machines as a headless inference pair. Each tool can be run separately. The host settings are independent of the model.
 
 For installation media and kernel builds see [arch-dgx-spark-iso](https://github.com/memmam/arch-dgx-spark-iso) and [linux-dgx-spark](https://github.com/memmam/linux-dgx-spark). This repo starts with Arch already installed.
 
@@ -51,7 +51,7 @@ python3 configure.py head && cd head.local
 # python3 configure.py worker && cd worker.local
 ```
 
-[configure.py](configure.py) writes eight standalone files without sudo. It refuses to overwrite a previous output directory. Move the old directory aside before regenerating. Review the results and run the following commands from the appropriate `.local` directory. Running the generator alone changes no host settings.
+[configure.py](configure.py) writes seven standalone files without sudo. It refuses to overwrite a previous output directory. Move the old directory aside before regenerating. Review the results and run the following commands from the appropriate `.local` directory. Running the generator alone changes no host settings.
 
 ## Bring up the direct link
 
@@ -160,10 +160,6 @@ sudo journalctl -b -u "$(uname -n)-boot-test.service" -o cat --no-pager
 Use the corresponding `-retest` or `-reserves` unit for the other probes. Repeated runs in one boot append to the same journal. Check `Mode` and uptime. Redact the kernel command line and host details before publishing logs.
 
 Compare the five-sample medians at similar uptime, link state and service state. Keep the engine stopped for OS measurements. Run the allocator experiment only on an idle node. It writes no persistent sysctl file. Verify `sysctl vm.watermark_scale_factor vm.lowmem_reserve_ratio` afterward, especially if interrupted. Changing reserves changes MemAvailable accounting and reclaim behavior. Measure usable inference capacity separately.
-
-## DeepSeek 1214 experiment
-
-[spark-native.py](spark-native.py) is a standalone snapshot of the [two-Spark recipe launcher](https://github.com/memmam/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/tree/337be4ee75ef800e779188081eae7a111caf0ade/native). Use the rendered copy with your local hostname mapping. Follow that guide for initial Docker capture, runtime libraries, vision, KV sizing and rollback. The [recipe fork](https://github.com/memmam/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/tree/main/native) is the home for ongoing engine changes. Other models can use the host and network scripts without this launcher.
 
 ## Offline checks
 

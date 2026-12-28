@@ -101,7 +101,10 @@ class RenderTest(unittest.TestCase):
     def test_custom_layout(self):
         for role in ["head", "worker"]:
             files = configure.render(self.cfg, role)
-            self.assertEqual(len(files), 8)
+            self.assertEqual(set(files), {
+                "spark-headless.service", "spark-boot-test.sh", "spark-reserves.sh", "spark-retest.sh",
+                "spark-link.sh", "spark-net-test.py", "spark-network-setup.py",
+            })
             self.assertIn("ConditionHost=" + self.cfg[role] + "\n", files["spark-headless.service"])
             self.assertIn('pci_list=""', files["spark-headless.service"])
             self.assertIn('== ' + self.cfg[role] + ' ', files["spark-boot-test.sh"])
@@ -110,8 +113,6 @@ class RenderTest(unittest.TestCase):
             self.assertIn('nic=(cxzero cxone)', files["spark-link.sh"])
             self.assertIn('"198.51.100.8"', files["spark-net-test.py"])
             self.assertIn('"eno9", "cxzero", "cxone"', files["spark-net-test.py"])
-            self.assertIn('"second": ("1",', files["spark-native.py"])
-            self.assertIn('"first": ("0",', files["spark-native.py"])
             self.assertIn('"second": ("198.51.100.8", "203.0.113.8")', files["spark-network-setup.py"])
             for content in files.values():
                 self.assertNotIn("this-host", content)

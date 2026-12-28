@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 FILES = ("spark-headless.service", "spark-boot-test.sh", "spark-reserves.sh",
          "spark-retest.sh", "spark-link.sh", "spark-net-test.py",
-         "spark-network-setup.py", "spark-native.py")
+         "spark-network-setup.py")
 
 
 def require(condition, message):
