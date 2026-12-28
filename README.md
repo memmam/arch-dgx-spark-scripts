@@ -1,0 +1,170 @@
+# Arch Linux tools for two DGX Sparks
+
+A small collection of the scripts used to run two NVIDIA GB10 machines as a headless inference pair. Each tool can be run separately. The host settings are independent of the model. Only [spark-native.py](spark-native.py) is tied to a specific engine and recipe.
+
+For installation media and kernel builds see [arch-dgx-spark-iso](https://github.com/memmam/arch-dgx-spark-iso) and [linux-dgx-spark](https://github.com/memmam/linux-dgx-spark). This repo starts with Arch already installed.
+
+## Check the hardware first
+
+**Use the scripts rendered for your own machines.** The names, interface labels and IPv4 addresses in the repository are examples. The tested setup used two rails over a single direct QSFP cable, a separate management NIC and the same interface names on both Sparks. Keep SSH on the management path and have a recovery console before enabling headless boot.
+
+Check each host's short name, interface names, PCI functions and the route back to your SSH client.
+
+```bash
+uname -n
+uname -r
+getconf PAGESIZE
+ip -br addr
+ip -4 route
+if [[ -n ${SSH_CONNECTION:-} ]]; then ip route get "${SSH_CONNECTION%% *}"; fi
+for entry in /sys/class/net/*; do
+    [[ -e $entry/device ]] || continue
+    echo "${entry##*/}"
+    readlink -f "$entry/device"
+    udevadm info -q property "$entry" | grep ID_NET_NAME_PATH
+done
+```
+
+The tested hosts used systemd-networkd, a 64 KiB kernel, NVIDIA's open modules and rdma-core. Tools used here include Bash, Python 3, sudo, iproute2, iputils, procps-ng, kmod, ethtool, OpenSSH, awk and systemd. Install the test tools only for the measurements you want.
+
+## Configure private copies
+
+From the checkout on each machine, copy [settings.example.json](settings.example.json) to `settings.local` and fill in your own values. Keep `settings.local` and the generated directories private. Git ignores them.
+
+| Field | Meaning |
+| --- | --- |
+| `head`, `worker` | Two distinct short hostnames as printed by `uname -n` |
+| `management` | Name of the independent management interface for the TCP comparison |
+| `rails` | Both selected ConnectX interface names, in matching order. For persistent setup check that each equals its `ID_NET_NAME_PATH`. |
+| `networks` | Two unused IPv4 /24 networks, one per rail. Replace the documentation ranges. |
+| `host_ids` | Final address octet for the head, then the worker. Reused on both networks. |
+| `unbind` | Optional list of up to two unused mlx5 PCI function addresses in lowercase `domain:bus:slot.function` form, specific to this host. The empty default detaches nothing. |
+
+Keep the two configurations identical except for `unbind` if the PCI layouts differ. **Never list the management or selected link functions in `unbind`.** Review PCI assignments against the output above. The generator checks syntax only. It has no hardware access.
+
+```bash
+# Run this once on each host, before editing the copy.
+cp -n settings.example.json settings.local
+# After editing settings.local, choose ONE of the following.
+python3 configure.py head && cd head.local
+# On the other machine use instead
+# python3 configure.py worker && cd worker.local
+```
+
+[configure.py](configure.py) writes eight standalone files without sudo. It refuses to overwrite a previous output directory. Move the old directory aside before regenerating. Review the results and run the following commands from the appropriate `.local` directory. Running the generator alone changes no host settings.
+
+## Bring up the direct link
+
+Use a cable between the selected QSFP ports. Check that neither of the configured subnets overlaps an existing network. Leave the management interface alone. Pick one of the following approaches.
+
+**Temporary.** On both machines run `bash spark-link.sh up` on an unconfigured link. [spark-link.sh](spark-link.sh) checks for existing addresses and conflicting routes, sets MTU 9000 and applies per-interface ARP settings. The addresses and sysctls last until reboot or network reconfiguration. The temporary command leaves the Ethernet channel count alone.
+
+**Persistent.** On each machine with systemd-networkd running, use
+
+```bash
+sudo python3 spark-network-setup.py install
+```
+
+[spark-network-setup.py](spark-network-setup.py) stages two early `.link` files, two `.network` files and a sysctl file. Each configured rail gets one combined Ethernet channel. No live interfaces are reconfigured. The installer checks all five destinations before writing. It refuses symlinks and differing contents. Reboot each host when ready. Inspect pre-existing networkd rules if an earlier match takes precedence. To undo, run `sudo python3 spark-network-setup.py remove` on both hosts and reboot. Removal also requires matching file contents.
+
+After both ends are up, check jumbo frames and the actual channel count on **both**.
+
+```bash
+bash spark-link.sh check
+for dev in $(python3 -c 'import json; print(*json.load(open("../settings.local"))["rails"])'); do
+    ethtool -l "$dev" | tail -1
+done
+```
+
+For a short RDMA check, run `bash spark-link.sh rdma 0` on the head first, then on the worker. Repeat with `rdma 1`. The server waits for the client. This uses `rping`.
+
+## Measure the link
+
+[spark-net-test.py](spark-net-test.py) runs on the head. It needs a working noninteractive SSH connection to the worker's first rail and one global IPv4 address on each of the three interfaces per host. Configure the remote login in SSH config if the usernames differ. Verify the worker host key before batch mode.
+
+```bash
+# Substitute the worker's first-rail address here.
+ssh -o BatchMode=yes WORKER_RAIL_ADDRESS uname -n
+python3 spark-net-test.py quick
+python3 spark-net-test.py tcp
+python3 spark-net-test.py rdma
+```
+
+- `quick` uses `rstream` for TCP and RDMA sockets.
+- `tcp` needs `iperf3` on both nodes. It tests each interface separately with one and eight streams in each direction.
+- `rdma` needs `ib_write_lat` and `ib_write_bw` from perftest on both nodes, in PATH or `~/perftest`. It measures 8-byte latency on each rail and simultaneous writes from head to worker. The printed combined rate sums the simultaneous tests.
+
+On this pair, changing both configured interfaces on the head from 20 channels to one increased the disconnected median MemAvailable by **757.75 MiB** in one same-boot comparison. Concurrent RDMA writes measured **195.53 and 195.54 Gb/s** respectively. Eight-stream TCP on each interface fell from roughly 111 to 107 Gb/s. Those TCP tests ran separately. An encrypted file copy also includes SSH and storage costs. Repeat with your workload before adopting the setting.
+
+## Optional headless boot
+
+Read [spark-headless.service](spark-headless.service) first. It runs before NVIDIA persistence and spark-attic when those units are in the boot transaction. After detaching any explicitly listed functions and unloading Wi-Fi and Bluetooth drivers it checks the framebuffer and DRM connectors. When no display is detected it attempts to unload display, audio, remote-control, PMU and vsock modules. The NVIDIA compute driver and UVM remain available. A connected display only guards the display and optional module section.
+
+On each host, inspect the rendered service before installing. It can disable Wi-Fi and Bluetooth even with a display connected. This Bash example checks the hostname and refuses an existing local unit.
+
+```bash
+(
+    set -eu
+    host=$(uname -n)
+    grep -Fxq "ConditionHost=$host" spark-headless.service || { echo "Wrong host"; exit 1; }
+    unit="$host-headless.service"
+    dest="/etc/systemd/system/$unit"
+    test ! -e "$dest" && test ! -L "$dest" || { echo "Inspect existing $dest"; exit 1; }
+    cat spark-headless.service
+    systemd-analyze verify ./spark-headless.service
+    read -r -p "Enable on next boot? [y/N] " answer
+    [[ $answer == y ]] || exit 0
+    sudo install -m 0644 spark-headless.service "$dest"
+    sudo systemctl daemon-reload
+    sudo systemctl enable "$unit"
+)
+```
+
+After reboot, look at the actual module list as well as service status.
+
+```bash
+unit="$(uname -n)-headless.service"
+systemctl show "$unit" -p ActiveState -p Result -p ExecMainStatus
+sudo journalctl -b -o short-monotonic -u "$unit" -u nvidia-persistenced -u attic --no-pager
+ip -br link
+cat /proc/fb
+lsmod | grep -E '^(nvidia|mlx5|mt7|btusb|bluetooth|snd|video|drm)'
+nvidia-smi -L
+```
+
+Disable the unit with `sudo systemctl disable "$(uname -n)-headless.service"` and reboot to restore the normal hardware probing sequence. Stopping a completed oneshot cannot rebind the PCI functions. Undo any separate firmware settings, kernel arguments and masks you changed.
+
+### Settings kept separate
+
+- On the test pair, `nvidia-persistenced` reopened `/dev/nvidia-modeset` after the service finished. On the head, running `sudo systemctl mask nvidia-persistenced.service` and rebooting left only `nvidia` and `nvidia_uvm` from the NVIDIA stack. Verify your inference workload and the state of `attic.service` if trying this. Use `sudo systemctl unmask nvidia-persistenced.service` and reboot to reverse that mask.
+- The optional [spark-attic](https://github.com/bertholomus/spark-attic) lender makes part of the firmware display reservation available to cooperating engines. On one boot it offered 512 MiB in one block. Check `/run/spark-attic/status.json` before and during a workload. This capacity is separate from the RAM Linux reports.
+- We also tested `sudo systemctl mask serial-getty@ttyS0.service` on the head. This removes the serial login prompt after reboot. Keep it available if you use it for recovery. `sudo systemctl unmask serial-getty@ttyS0.service` followed by a reboot reverses the change.
+- The trial kernel command line included `transparent_hugepage=never`. On one node it also included `modprobe.blacklist=mt7925e,btusb` and `module_blacklist=mt7925e,btusb,cfg80211,bluetooth`. Boot arguments and BIOS settings are outside these scripts. Keep your recovery console and management path available.
+
+## Measure OS memory without a logged-in client
+
+The three probes below launch transient services. Run as a regular user with sudo. The generated scripts check the configured hostname and use it in their unit names.
+
+| Probe | What it changes | Wait before reconnecting |
+| --- | --- | --- |
+| [spark-boot-test.sh](spark-boot-test.sh) | Default `baseline` only samples. `trim` also removes three optional module groups until reloaded or rebooted. | 90 seconds for baseline, 3 minutes for trim |
+| [spark-retest.sh](spark-retest.sh) | Requires those groups absent. Temporarily reloads and removes them to measure drift. | 4 minutes |
+| [spark-reserves.sh](spark-reserves.sh) | Tests two VM sysctls on an idle 64 KiB system with the expected defaults, restoring each in turn. | 3 minutes |
+
+Run a single probe at a time. For example, run `bash spark-boot-test.sh baseline`, close **all** SSH and SFTP sessions within 60 seconds, and reconnect after the wait. Read the same boot's log with
+
+```bash
+sudo journalctl -b -u "$(uname -n)-boot-test.service" -o cat --no-pager
+```
+
+Use the corresponding `-retest` or `-reserves` unit for the other probes. Repeated runs in one boot append to the same journal. Check `Mode` and uptime. Redact the kernel command line and host details before publishing logs.
+
+Compare the five-sample medians at similar uptime, link state and service state. Keep the engine stopped for OS measurements. Run the allocator experiment only on an idle node. It writes no persistent sysctl file. Verify `sysctl vm.watermark_scale_factor vm.lowmem_reserve_ratio` afterward, especially if interrupted. Changing reserves changes MemAvailable accounting and reclaim behavior. Measure usable inference capacity separately.
+
+## DeepSeek 1214 experiment
+
+[spark-native.py](spark-native.py) is a standalone snapshot of the [two-Spark recipe launcher](https://github.com/memmam/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/tree/337be4ee75ef800e779188081eae7a111caf0ade/native). Use the rendered copy with your local hostname mapping. Follow that guide for initial Docker capture, runtime libraries, vision, KV sizing and rollback. The [recipe fork](https://github.com/memmam/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/tree/main/native) is the home for ongoing engine changes. Other models can use the host and network scripts without this launcher.
+
+## Offline checks
+
+From the repository root, run `python3 -m unittest discover -s tests` to exercise the network installer against a temporary directory and check local rendering and RDMA command construction without changing the machine. On a Linux host, run `bash -n` on each shell script and `systemd-analyze verify` on the rendered service before installation.

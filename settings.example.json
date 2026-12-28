@@ -1,0 +1,18 @@
+{
+  "head": "spark-head",
+  "worker": "spark-worker",
+  "management": "mgmt0",
+  "rails": [
+    "rail0",
+    "rail1"
+  ],
+  "networks": [
+    "192.0.2.0/24",
+    "198.51.100.0/24"
+  ],
+  "host_ids": [
+    1,
+    2
+  ],
+  "unbind": []
+}

@@ -1,0 +1,42 @@
+[Unit]
+Description=Local Spark headless inference settings
+ConditionHost=this-host
+After=systemd-modules-load.service systemd-udev-trigger.service
+Before=nvidia-persistenced.service attic.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/udevadm settle --timeout=30
+
+# Detach only explicitly configured unused functions. The default list is empty.
+ExecStart=:/usr/bin/sh -ec 'pci_list=""; for pci in $pci_list; do \
+    if [ -L "/sys/bus/pci/drivers/mlx5_core/$pci" ]; then \
+        echo "$pci" > /sys/bus/pci/drivers/mlx5_core/unbind; \
+    fi; \
+done'
+
+# Unload the wireless modules observed on this host. Never force a busy module out.
+ExecStart=:/usr/bin/sh -ec 'for m in mt7925e btusb mt792x_lib bluetooth mt76 cfg80211 libarc4 airoha_npu dsa_core; do \
+    if [ -d "/sys/module/$m" ]; then modprobe -rv "$m"; fi; \
+done'
+
+# Keep display support if a framebuffer or connected display is present.
+# When headless, also unload audio, DRM helpers, remote control, PMUs and vsock.
+# Skip absent modules. If an optional module is busy, rmmod reports it and we continue.
+ExecStart=:/usr/bin/sh -ec 'if [ ! -r /proc/fb ] || grep -q . /proc/fb || grep -qsx connected /sys/class/drm/card*-*/status; then \
+    echo "Keeping display modules for local console access"; exit 0; \
+fi; \
+if [ -d /sys/module/nvidiafb ]; then modprobe -rv nvidiafb; fi; \
+for m in nvidia_drm nvidia_modeset; do \
+    if [ -d "/sys/module/$m" ]; then rmmod -v "$m" || continue; fi; \
+done; \
+for m in snd_hda_acpi snd_hda_codec_tegrahdmi snd_hda_codec_hdmi snd_sof_mt8901 \
+         snd_hda_codec snd_hda_core snd_hwdep snd_pcm snd_timer snd soundcore \
+         drm_ttm_helper ttm drm_display_helper cec video \
+         rc_core arm_spe_pmu arm_smmuv3_pmu vsock; do \
+    if [ -d "/sys/module/$m" ]; then rmmod -v "$m" || continue; fi; \
+done'
+
+[Install]
+WantedBy=multi-user.target
