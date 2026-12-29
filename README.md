@@ -134,6 +134,26 @@ nvidia-smi -L
 
 Disable the unit with `sudo systemctl disable "$(uname -n)-headless.service"` and reboot to restore the normal hardware probing sequence. Stopping a completed oneshot cannot rebind the PCI functions. Undo any separate firmware settings, kernel arguments and masks you changed.
 
+### Optional 2200 MHz GPU cap
+
+[spark-gpu-clock.service](spark-gpu-clock.service) applies `nvidia-smi -lgc 0,2200` at boot. The GPU can clock down when idle. The unit runs as a system service and exits after applying the range. It leaves persistence mode, CPU clocks and memory clocks alone.
+
+To stage the cap for the **next boot**, run the following in an interactive terminal from the repository root on each Spark. Both kernels use the same unit. Enabling it without `--now` leaves a running benchmark at its current settings.
+
+```bash
+sudo install -m 0644 spark-gpu-clock.service /etc/systemd/system/ &&
+sudo systemctl enable spark-gpu-clock.service
+```
+
+After reboot, check the result on both hosts. The journal shows whether the driver accepted the command. Sample the graphics clock during a prefill to check the effective frequency under load.
+
+```bash
+journalctl -b -u spark-gpu-clock.service --no-pager
+nvidia-smi --query-gpu=clocks.current.graphics --format=csv
+```
+
+If the driver or GPU is reinitialized after boot, recheck the clock under load. To reapply the cap between runs, use `sudo systemctl restart spark-gpu-clock.service`. Before frequency ramp tests, run `sudo systemctl disable --now spark-gpu-clock.service` on each host. Stopping the active service restores the driver defaults with `nvidia-smi -rgc`.
+
 ### Settings kept separate
 
 - On the test pair, `nvidia-persistenced` reopened `/dev/nvidia-modeset` after the service finished. On the head, running `sudo systemctl mask nvidia-persistenced.service` and rebooting left only `nvidia` and `nvidia_uvm` from the NVIDIA stack. Verify your inference workload and the state of `attic.service` if trying this. Use `sudo systemctl unmask nvidia-persistenced.service` and reboot to reverse that mask.

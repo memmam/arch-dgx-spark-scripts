@@ -1,0 +1,18 @@
+[Unit]
+Description=Cap the Spark GPU clock at 2200 MHz
+# Order after optional boot settings without requiring the persistence daemon.
+After=systemd-modules-load.service %l-headless.service nvidia-persistenced.service attic.service
+StartLimitIntervalSec=2min
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/nvidia-smi -lgc 0,2200
+ExecStop=/usr/bin/nvidia-smi -rgc
+TimeoutStartSec=20s
+Restart=on-failure
+RestartSec=3s
+
+[Install]
+WantedBy=multi-user.target
