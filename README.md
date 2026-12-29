@@ -156,7 +156,7 @@ No reboot is automatic. Select **linux-dgx-spark** once in Limine and check `get
 
 ## Measure OS memory without a logged-in client
 
-The three probes below launch transient services. Run as a regular user with sudo. The generated scripts check the configured hostname and use it in their unit names. Each logs the running kernel release and base page size in bytes. You can use the same rendered files after switching between the 4 KiB and 64 KiB kernels.
+The three probes below launch transient services. Each checks the configured hostname and logs the kernel release and base page size. You can use the same rendered files on both kernels.
 
 | Probe | What it changes | Wait before reconnecting |
 | --- | --- | --- |
@@ -164,7 +164,15 @@ The three probes below launch transient services. Run as a regular user with sud
 | [spark-retest.sh](spark-retest.sh) | Requires those groups absent. Temporarily reloads and removes them to measure drift. | 4 minutes |
 | [spark-reserves.sh](spark-reserves.sh) | Tests two VM sysctls on an idle 4 KiB or 64 KiB system with the expected defaults, restoring each in turn. | 3 minutes |
 
-Run a single probe at a time. For example, run `bash spark-boot-test.sh baseline`, close **all** SSH and SFTP sessions within 60 seconds, and reconnect after the wait. Read the same boot's log with
+Run one probe at a time. The boot test never calls sudo. By default it measures memory through your user service manager. For a disconnected baseline, check `loginctl show-user "$UID" -p Linger --value` on that host. If it says `no`, keep a session open or run `loginctl enable-linger` once to keep your user services alive after logout.
+
+Run `bash spark-boot-test.sh baseline`. With lingering enabled, close all SSH and SFTP sessions within 60 seconds and reconnect after 90 seconds. Read the results with
+
+```bash
+journalctl --user -b -u "$(uname -n)-boot-test.service" -o cat --no-pager
+```
+
+System memory totals are available to regular users. Per-process PSS may be unavailable for processes owned by others. For full process visibility or module removal, explicitly run the reviewed script as root from an interactive shell, e.g. `sudo bash spark-boot-test.sh trim`. A regular user's `trim` request exits before starting a unit. The separate retest and reserve probes still use sudo. Read system-level results with
 
 ```bash
 sudo journalctl -b -u "$(uname -n)-boot-test.service" -o cat --no-pager

@@ -13,6 +13,44 @@ SETTINGS = json.loads((ROOT / "settings.example.json").read_text())
 
 
 class MemoryTest(unittest.TestCase):
+    def test_no_implicit_boot_test_authentication(self):
+        for role in ("head", "worker"):
+            script = render(SETTINGS, role)["spark-boot-test.sh"]
+            self.assertNotRegex(script, r"\bsudo\b")
+            self.assertIn("--no-ask-password", script)
+            self.assertIn("scope=(--user)", script)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "requires Bash")
+    def test_boot_test_launch(self):
+        # Only the mock dispatcher is on PATH. Never start a unit or touch modules.
+        with tempfile.TemporaryDirectory() as tmp:
+            dispatch = Path(tmp) / "systemd-run"
+            dispatch.write_text("#!/bin/bash\nprintf '%s\\0' \"$@\"\n")
+            dispatch.chmod(0o700)
+            for role in ("head", "worker"):
+                script = render(SETTINGS, role)["spark-boot-test.sh"]
+                script = 'loginctl() { echo "$linger"; }\n' + script.replace("EUID", "test_uid")
+                unit = SETTINGS[role] + "-boot-test"
+                for uid, mode, status in [(1000, [], 0), (1000, ["trim"], 1),
+                                          (1000, ["invalid"], 2), (0, ["trim"], 0),
+                                          (0, ["baseline"], 0), (0, ["trim", "extra"], 2)]:
+                    with self.subTest(role=role, uid=uid, mode=mode):
+                        got = subprocess.run(
+                            ["/bin/bash", "-c", script, "probe", *mode],
+                            env={"PATH": tmp, "test_uid": str(uid), "linger": "no"},
+                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
+                        self.assertEqual(got.returncode, status, got.stderr)
+                        if status:
+                            self.assertEqual(got.stdout, "")
+                            continue
+                        args = got.stdout.rstrip("\0").split("\0")
+                        self.assertEqual("--user" in args, uid != 0)
+                        self.assertEqual("Keep a session open" in got.stderr, uid != 0)
+                        self.assertIn("--no-ask-password", args)
+                        self.assertIn("--unit=" + unit, args)
+                        self.assertEqual(args[-2:], [unit, *(mode or ["baseline"])])
+                        subprocess.run(["/bin/bash", "-nc", args[-3]], check=True)
+
     def test_rendered_probes_identify_running_kernel(self):
         for role in ("head", "worker"):
             files = render(SETTINGS, role)
